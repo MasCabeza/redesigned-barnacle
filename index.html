@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Turn Tracker">
+<meta name="theme-color" content="#14151a">
+<title>Turn Tracker</title>
+<style>
+  :root{
+    --bg:#14151a;
+    --surface:#1c1e26;
+    --surface-2:#23252f;
+    --border:#2e313d;
+    --text:#ece9e1;
+    --muted:#7a7e8c;
+    --action:#d9a65c;
+    --action-dim:#5a4a30;
+    --bonus:#5cc8b8;
+    --bonus-dim:#2e4a47;
+    --reaction:#b07ce0;
+    --reaction-dim:#473a5c;
+    --free:#6fa8dc;
+    --free-dim:#2c3f52;
+    --resource:#e0735c;
+    --resource-dim:#4a3530;
+    --danger:#e0735c;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0;padding:0;
+    background:var(--bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    -webkit-tap-highlight-color:transparent;
+    overscroll-behavior-y:none;
+  }
+  #app{
+    max-width:560px;
+    margin:0 auto;
+    min-height:100vh;
+    display:flex;
+    flex-direction:column;
+  }
+  header{
+    position:sticky;top:0;z-index:10;
+    background:var(--bg);
+    border-bottom:1px solid var(--border);
+    padding:10px 14px 8px;
+  }
+  .name-row{display:flex;align-items:center;gap:8px;margin-bottom:8px;}
+  #charName{
+    flex:1;background:transparent;border:none;color:var(--text);
+    font-size:19px;font-weight:700;letter-spacing:0.2px;
+    padding:4px 2px;font-family:inherit;
+  }
+  #charName:focus{outline:none;border-bottom:1px solid var(--border);}
+  .rest-row{display:flex;gap:6px;}
+  .rest-btn{
+    flex:1;background:var(--surface);border:1px solid var(--border);
+    color:var(--muted);padding:8px 4px;border-radius:8px;
+    font-size:12px;font-weight:600;letter-spacing:0.3px;
+    text-transform:uppercase;
+  }
+  .rest-btn:active{background:var(--surface-2);color:var(--text);}
+
+  main{flex:1;padding:10px 14px 110px;overflow-y:auto;}
+
+  .bucket{
+    background:var(--surface);
+    border:1px solid var(--border);
+    border-radius:14px;
+    margin-bottom:12px;
+    overflow:hidden;
+  }
+  .bucket-head{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:12px 14px 8px;
+  }
+  .bucket-title{
+    display:flex;align-items:center;gap:8px;
+    font-size:13px;font-weight:700;letter-spacing:1px;text-transform:uppercase;
+  }
+  .dot{width:9px;height:9px;border-radius:50%;}
+  .pill{
+    font-size:13px;font-weight:700;
+    padding:3px 10px;border-radius:999px;
+    border:1px solid var(--border);
+    color:var(--muted);
+  }
+  .pill.full{color:var(--bg);}
+  .last-used{
+    font-size:12px;color:var(--muted);padding:0 14px 8px;
+    min-height:16px;
+  }
+  .items{padding:0 8px 6px;}
+  .item{
+    display:flex;align-items:center;gap:10px;
+    padding:12px 8px;margin:2px;
+    border-radius:10px;
+    border:1px solid transparent;
+  }
+  .item .info{flex:1;min-width:0;}
+  .item .iname{font-size:15px;font-weight:600;}
+  .item .inote{font-size:12px;color:var(--muted);margin-top:1px;}
+  .item .del{
+    background:none;border:none;color:var(--muted);
+    font-size:18px;padding:4px 6px;line-height:1;
+  }
+  .item.used{opacity:0.4;}
+  .item.no-resource{opacity:0.35;}
+  .item.spent-marker{border-color:currentColor;}
+  .cost-badge{
+    font-size:10px;font-weight:700;letter-spacing:0.3px;
+    color:var(--resource);border:1px solid var(--resource-dim);
+    border-radius:6px;padding:2px 6px;white-space:nowrap;
+  }
+  select.cost-select{
+    background:var(--surface-2);border:1px solid var(--border);color:var(--muted);
+    border-radius:8px;font-size:12px;padding:0 6px;font-family:inherit;
+    flex:0 0 92px;
+  }
+
+  .add-row{
+    display:flex;gap:6px;padding:6px 8px 10px;flex-wrap:wrap;
+  }
+  .add-row input{
+    flex:1;min-width:120px;background:var(--surface-2);border:1px solid var(--border);
+    color:var(--text);border-radius:8px;padding:9px 10px;font-size:14px;
+    font-family:inherit;
+  }
+  .add-row button{
+    background:var(--surface-2);border:1px solid var(--border);
+    color:var(--text);border-radius:8px;padding:9px 14px;font-size:14px;font-weight:700;
+  }
+
+  /* resources */
+  .res-item{
+    display:flex;align-items:center;gap:10px;
+    padding:12px 8px;margin:2px;border-radius:10px;
+  }
+  .res-item .info{flex:1;min-width:0;}
+  .res-item .iname{font-size:15px;font-weight:600;}
+  .res-item .inote{font-size:12px;color:var(--muted);margin-top:1px;}
+  .counter{display:flex;align-items:center;gap:8px;}
+  .counter button{
+    width:32px;height:32px;border-radius:8px;border:1px solid var(--border);
+    background:var(--surface-2);color:var(--text);font-size:18px;font-weight:700;
+  }
+  .counter .val{min-width:40px;text-align:center;font-size:16px;font-weight:700;}
+  .recovery-tag{
+    font-size:10px;text-transform:uppercase;letter-spacing:0.5px;
+    color:var(--muted);border:1px solid var(--border);border-radius:6px;
+    padding:2px 5px;margin-top:3px;display:inline-block;
+  }
+  select.recovery-select{
+    background:var(--surface-2);border:1px solid var(--border);color:var(--text);
+    border-radius:6px;font-size:12px;padding:3px 4px;font-family:inherit;margin-top:4px;
+  }
+
+  footer{
+    position:sticky;bottom:0;
+    background:linear-gradient(to top, var(--bg) 70%, transparent);
+    padding:14px 14px 18px;
+  }
+  #nextTurn{
+    width:100%;
+    background:var(--text);
+    color:var(--bg);
+    border:none;border-radius:14px;
+    padding:16px;
+    font-size:16px;font-weight:800;letter-spacing:0.5px;
+    text-transform:uppercase;
+  }
+  #nextTurn:active{opacity:0.8;}
+
+  .section-label{
+    font-size:11px;color:var(--muted);text-transform:uppercase;
+    letter-spacing:1px;margin:18px 4px 6px;font-weight:700;
+  }
+  .hint{font-size:12px;color:var(--muted);padding:2px 4px 10px;}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="name-row">
+      <input id="charName" placeholder="Character name" />
+    </div>
+    <div class="rest-row">
+      <button class="rest-btn" id="shortRestBtn">Short Rest</button>
+      <button class="rest-btn" id="longRestBtn">Long Rest</button>
+      <button class="rest-btn" id="newDayBtn">New Day</button>
+    </div>
+  </header>
+
+  <main id="main"></main>
+
+  <footer>
+    <button id="nextTurn">Next Turn ▶</button>
+  </footer>
+</div>
+
+<script>
+const STORAGE_KEY = 'character-data';
+
+function cryptoId(){ return Math.random().toString(36).slice(2,10); }
+
+const SUPERIORITY_ID = cryptoId();
+
+const defaultData = {
+  name: "",
+  buckets: {
+    action: { max: 1, available: 1, spent: null, items: [
+      { id: cryptoId(), name: "Attack", note: "" }
+    ]},
+    bonus: { max: 1, available: 1, spent: null, items: [
+      { id: cryptoId(), name: "Commander's Strike", note: "", costResourceId: SUPERIORITY_ID, costAmount: 1 },
+      { id: cryptoId(), name: "Feinting Attack", note: "", costResourceId: SUPERIORITY_ID, costAmount: 1 }
+    ]},
+    free: { max: 1, available: 1, spent: null, items: [
+      { id: cryptoId(), name: "Bait and Switch", note: "movement", costResourceId: SUPERIORITY_ID, costAmount: 1 },
+      { id: cryptoId(), name: "Distracting Strike", note: "on dealing weapon damage", costResourceId: SUPERIORITY_ID, costAmount: 1 },
+      { id: cryptoId(), name: "Goading Attack", note: "on dealing weapon damage", costResourceId: SUPERIORITY_ID, costAmount: 1 }
+    ]},
+    reaction: { max: 1, available: 1, spent: null, items: [
+      { id: cryptoId(), name: "Absorb Elements", note: "spell, on damage" },
+      { id: cryptoId(), name: "Protection (Fighting Style)", note: "ally within 5ft is attacked" }
+    ]}
+  },
+  resources: [
+    { id: SUPERIORITY_ID, name: "Superiority Dice", current: 6, max: 6, recovery: "long", note: "" },
+    { id: cryptoId(), name: "Ring of the Ram", current: 3, max: 3, recovery: "dawn", note: "1d3 charges return at dawn" },
+    { id: cryptoId(), name: "Arcane Restoration", current: 1, max: 1, recovery: "long", note: "" }
+  ]
+};
+
+let data = null;
+
+function load(){
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    data = raw ? JSON.parse(raw) : JSON.parse(JSON.stringify(defaultData));
+  } catch(e){
+    data = JSON.parse(JSON.stringify(defaultData));
+  }
+  render();
+}
+
+function save(){
+  try{
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch(e){
+    console.error('save failed', e);
+  }
+}
+
+function bucketMeta(key){
+  return {
+    action:   { label: "Action",   color: "var(--action)",   dim: "var(--action-dim)" },
+    bonus:    { label: "Bonus Action", color: "var(--bonus)", dim: "var(--bonus-dim)" },
+    free:     { label: "Free Interaction", color: "var(--free)", dim: "var(--free-dim)" },
+    reaction: { label: "Reaction", color: "var(--reaction)", dim: "var(--reaction-dim)" }
+  }[key];
+}
+
+function renderBucket(key){
+  const b = data.buckets[key];
+  const meta = bucketMeta(key);
+  const full = b.available >= b.max && b.max > 0;
+  const lastUsedItem = b.items.find(i => i.id === b.spent);
+
+  const itemsHtml = b.items.map(it => {
+    const isSpentItem = it.id === b.spent;
+    const dimmed = b.available <= 0;
+    const linkedRes = it.costResourceId ? data.resources.find(r => r.id === it.costResourceId) : null;
+    const blocked = linkedRes && linkedRes.current <= 0;
+    const costBadge = linkedRes ? `<span class="cost-badge">${escapeHtml(linkedRes.name)}${blocked ? ' · 0 left' : ''}</span>` : '';
+    return `
+      <div class="item ${dimmed?'used':''} ${blocked?'no-resource':''}" style="${isSpentItem? `border-color:${meta.color}; background:${meta.dim}`:''}"
+           data-bucket="${key}" data-item="${it.id}">
+        <div class="info" data-action="use">
+          <div class="iname">${escapeHtml(it.name)}</div>
+          ${it.note ? `<div class="inote">${escapeHtml(it.note)}</div>` : ''}
+        </div>
+        ${costBadge}
+        <button class="del" data-action="delete-item" data-bucket="${key}" data-item="${it.id}">×</button>
+      </div>`;
+  }).join('');
+
+  const costOptions = data.resources.map(r => `<option value="${r.id}">${escapeHtml(r.name)}</option>`).join('');
+
+  return `
+    <div class="bucket">
+      <div class="bucket-head">
+        <div class="bucket-title"><span class="dot" style="background:${meta.color}"></span>${meta.label}</div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="rest-btn" style="padding:4px 8px;" data-action="boost" data-bucket="${key}">+1</button>
+          <span class="pill ${full?'full':''}" style="${full?`background:${meta.color}`:''}">${b.available}/${b.max}</span>
+        </div>
+      </div>
+      <div class="last-used">${lastUsedItem ? `Used: ${escapeHtml(lastUsedItem.name)}` : (b.available<=0 ? 'Spent this turn' : '')}</div>
+      <div class="items">${itemsHtml || '<div class="hint">No entries yet — add one below.</div>'}</div>
+      <div class="add-row">
+        <input type="text" placeholder="Add ${meta.label.toLowerCase()}…" data-add="${key}" />
+        <select class="cost-select" data-cost="${key}">
+          <option value="">No cost</option>
+          ${costOptions}
+        </select>
+        <button data-action="add" data-bucket="${key}">Add</button>
+      </div>
+    </div>`;
+}
+
+function renderResources(){
+  const items = data.resources.map(r => {
+    return `
+      <div class="res-item">
+        <div class="info">
+          <div class="iname">${escapeHtml(r.name)}</div>
+          ${r.note ? `<div class="inote">${escapeHtml(r.note)}</div>` : ''}
+          <select class="recovery-select" data-action="recovery" data-res="${r.id}">
+            ${['dawn','short','long','other'].map(opt => `<option value="${opt}" ${r.recovery===opt?'selected':''}>${({dawn:'Dawn',short:'Short Rest',long:'Long Rest',other:'Manual only'})[opt]}</option>`).join('')}
+          </select>
+        </div>
+        <div class="counter">
+          <button data-action="dec" data-res="${r.id}">–</button>
+          <div class="val">${r.current}/${r.max}</div>
+          <button data-action="inc" data-res="${r.id}">+</button>
+        </div>
+        <button class="del" data-action="delete-res" data-res="${r.id}">×</button>
+      </div>`;
+  }).join('');
+
+  return `
+    <div class="section-label">Charges &amp; Limited Uses</div>
+    <div class="bucket">
+      <div class="items" style="padding-top:8px;">${items || '<div class="hint">No tracked resources yet — add one below.</div>'}</div>
+      <div class="add-row">
+        <input type="text" placeholder="Resource name…" data-add="resource-name" />
+        <input type="text" placeholder="Max" inputmode="numeric" style="flex:0 0 50px;" data-add="resource-max" />
+        <button data-action="add-resource">Add</button>
+      </div>
+    </div>
+    <div class="section-label">Backup</div>
+    <div class="bucket" style="padding:10px;">
+      <div class="hint" style="padding:0 4px 8px;">Copy this into Notes after a level-up or big change. Paste it back in to restore if anything gets wiped.</div>
+      <textarea id="backupBox" rows="3" style="width:100%;background:var(--surface-2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px;font-size:11px;font-family:ui-monospace,monospace;"></textarea>
+      <div class="add-row" style="padding-top:8px;">
+        <button data-action="export" style="flex:1;">Copy current data in</button>
+        <button data-action="import" style="flex:1;">Restore from box</button>
+      </div>
+    </div>`;
+}
+
+function escapeHtml(s){
+  return (s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function render(){
+  document.getElementById('charName').value = data.name || '';
+  document.getElementById('main').innerHTML =
+    renderBucket('action') + renderBucket('bonus') + renderBucket('free') + renderBucket('reaction') + renderResources();
+  bindDynamicEvents();
+}
+
+function bindDynamicEvents(){
+  document.querySelectorAll('[data-action="use"]').forEach(el => {
+    el.onclick = () => {
+      const row = el.closest('.item');
+      const key = row.dataset.bucket, id = row.dataset.item;
+      const b = data.buckets[key];
+      const item = b.items.find(i => i.id === id);
+      if(b.available <= 0) return;
+      if(item && item.costResourceId){
+        const res = data.resources.find(r => r.id === item.costResourceId);
+        if(res){
+          const amt = item.costAmount || 1;
+          if(res.current < amt){
+            alert(`No ${res.name} left — this slot wasn't spent.`);
+            return;
+          }
+          res.current -= amt;
+        }
+      }
+      b.available -= 1;
+      b.spent = id;
+      save(); render();
+    };
+  });
+  document.querySelectorAll('[data-action="delete-item"]').forEach(el => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      const key = el.dataset.bucket, id = el.dataset.item;
+      data.buckets[key].items = data.buckets[key].items.filter(i => i.id !== id);
+      save(); render();
+    };
+  });
+  document.querySelectorAll('[data-action="add"]').forEach(el => {
+    el.onclick = () => {
+      const key = el.dataset.bucket;
+      const input = document.querySelector(`[data-add="${key}"]`);
+      const costSelect = document.querySelector(`[data-cost="${key}"]`);
+      const name = input.value.trim();
+      if(!name) return;
+      const newItem = { id: cryptoId(), name, note: "" };
+      if(costSelect && costSelect.value){
+        newItem.costResourceId = costSelect.value;
+        newItem.costAmount = 1;
+      }
+      data.buckets[key].items.push(newItem);
+      input.value = '';
+      save(); render();
+    };
+  });
+  document.querySelectorAll('[data-action="boost"]').forEach(el => {
+    el.onclick = () => {
+      const key = el.dataset.bucket;
+      data.buckets[key].max += 1;
+      data.buckets[key].available += 1;
+      save(); render();
+    };
+  });
+
+  document.querySelectorAll('[data-action="inc"]').forEach(el => {
+    el.onclick = () => {
+      const r = data.resources.find(x => x.id === el.dataset.res);
+      if(r.current < r.max) r.current += 1;
+      save(); render();
+    };
+  });
+  document.querySelectorAll('[data-action="dec"]').forEach(el => {
+    el.onclick = () => {
+      const r = data.resources.find(x => x.id === el.dataset.res);
+      if(r.current > 0) r.current -= 1;
+      save(); render();
+    };
+  });
+  document.querySelectorAll('[data-action="delete-res"]').forEach(el => {
+    el.onclick = () => {
+      data.resources = data.resources.filter(x => x.id !== el.dataset.res);
+      save(); render();
+    };
+  });
+  document.querySelectorAll('[data-action="recovery"]').forEach(el => {
+    el.onchange = () => {
+      const r = data.resources.find(x => x.id === el.dataset.res);
+      r.recovery = el.value;
+      save();
+    };
+  });
+  const addResBtn = document.querySelector('[data-action="add-resource"]');
+  if(addResBtn){
+    addResBtn.onclick = () => {
+      const nameInput = document.querySelector('[data-add="resource-name"]');
+      const maxInput = document.querySelector('[data-add="resource-max"]');
+      const name = nameInput.value.trim();
+      const max = parseInt(maxInput.value) || 1;
+      if(!name) return;
+      data.resources.push({ id: cryptoId(), name, current: max, max, recovery: 'long', note: '' });
+      nameInput.value = ''; maxInput.value = '';
+      save(); render();
+    };
+  }
+
+  const exportBtn = document.querySelector('[data-action="export"]');
+  if(exportBtn){
+    exportBtn.onclick = () => {
+      document.getElementById('backupBox').value = JSON.stringify(data);
+    };
+  }
+  const importBtn = document.querySelector('[data-action="import"]');
+  if(importBtn){
+    importBtn.onclick = () => {
+      const box = document.getElementById('backupBox');
+      try{
+        const parsed = JSON.parse(box.value);
+        if(!parsed.buckets || !parsed.resources) throw new Error('shape');
+        data = parsed;
+        save(); render();
+      } catch(e){
+        alert("That text doesn't look like a valid backup — nothing was changed.");
+      }
+    };
+  }
+}
+
+document.getElementById('charName').addEventListener('input', (e) => {
+  data.name = e.target.value;
+  save();
+});
+
+document.getElementById('nextTurn').onclick = () => {
+  ['action','bonus','free','reaction'].forEach(k => {
+    data.buckets[k].available = data.buckets[k].max;
+    data.buckets[k].spent = null;
+  });
+  save(); render();
+};
+
+document.getElementById('shortRestBtn').onclick = () => {
+  data.resources.forEach(r => { if(r.recovery === 'short') r.current = r.max; });
+  save(); render();
+};
+document.getElementById('longRestBtn').onclick = () => {
+  data.resources.forEach(r => { if(r.recovery === 'short' || r.recovery === 'long') r.current = r.max; });
+  ['action','bonus','free','reaction'].forEach(k => {
+    data.buckets[k].max = Math.max(1, data.buckets[k].max); // keep base, don't reduce
+  });
+  save(); render();
+};
+document.getElementById('newDayBtn').onclick = () => {
+  data.resources.forEach(r => { if(r.recovery === 'dawn') r.current = r.max; });
+  save(); render();
+};
+
+load();
+</script>
+</body>
+</html>
