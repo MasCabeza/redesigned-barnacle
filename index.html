@@ -79,10 +79,39 @@
     display:flex;align-items:center;justify-content:space-between;
     padding:12px 14px 8px;
   }
+  .bucket-head.collapsed-head{
+    padding:12px 14px;
+  }
   .bucket-title{
     display:flex;align-items:center;gap:8px;
     font-size:13px;font-weight:700;letter-spacing:1px;text-transform:uppercase;
+    min-width:0;
   }
+  .collapsed-sub{
+    font-size:11px;font-weight:600;letter-spacing:0;text-transform:none;
+    color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .head-controls{display:flex;align-items:center;gap:6px;flex-shrink:0;}
+  .step-btn{
+    width:26px;height:26px;border-radius:7px;border:1px solid var(--border);
+    background:var(--surface);color:var(--muted);font-size:14px;font-weight:700;
+    line-height:1;padding:0;
+  }
+  .step-btn:active{background:var(--surface-2);color:var(--text);}
+  .chevron-btn{
+    width:26px;height:26px;border-radius:7px;border:1px solid var(--border);
+    background:var(--surface);color:var(--muted);font-size:12px;
+    line-height:1;padding:0;
+  }
+  .chevron-btn:active{background:var(--surface-2);color:var(--text);}
+  .edit-toggle{
+    border-radius:7px;border:1px solid var(--border);background:var(--surface);
+    color:var(--muted);font-size:11px;font-weight:700;padding:0 10px;height:26px;
+    text-transform:uppercase;letter-spacing:0.3px;
+  }
+  .edit-toggle.active{background:var(--text);color:var(--bg);border-color:var(--text);}
+  button:disabled{opacity:0.25;}
+  .move-controls{display:flex;gap:4px;flex-shrink:0;}
   .dot{width:9px;height:9px;border-radius:50%;}
   .pill{
     font-size:13px;font-weight:700;
@@ -122,6 +151,18 @@
     border-radius:8px;font-size:12px;padding:0 6px;font-family:inherit;
     flex:0 0 92px;
   }
+  .charge-stepper{display:flex;align-items:center;gap:4px;flex-shrink:0;}
+  .cs-btn{
+    width:22px;height:22px;border-radius:6px;border:1px solid var(--border);
+    background:var(--surface-2);color:var(--text);font-size:13px;font-weight:700;
+    line-height:1;padding:0;
+  }
+  .cs-val{font-size:12px;font-weight:700;min-width:13px;text-align:center;}
+  .multi-toggle{
+    display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);
+    white-space:nowrap;flex:0 0 auto;
+  }
+  .multi-toggle input{width:14px;height:14px;}
 
   .add-row{
     display:flex;gap:6px;padding:6px 8px 10px;flex-wrap:wrap;
@@ -209,35 +250,71 @@ const STORAGE_KEY = 'character-data';
 function cryptoId(){ return Math.random().toString(36).slice(2,10); }
 
 const SUPERIORITY_ID = cryptoId();
+const RING_ID = cryptoId();
 
 const defaultData = {
   name: "",
   buckets: {
-    action: { max: 1, available: 1, spent: null, items: [
-      { id: cryptoId(), name: "Attack", note: "" }
+    action: { max: 1, available: 1, spent: null, collapsed: false, items: [
+      { id: cryptoId(), name: "Attack", note: "" },
+      { id: cryptoId(), name: "Ring of the Ram", note: "", costResourceId: RING_ID, costAmount: 1, multiCharge: true, chargeChoice: 1 }
     ]},
-    bonus: { max: 1, available: 1, spent: null, items: [
+    bonus: { max: 1, available: 1, spent: null, collapsed: false, items: [
       { id: cryptoId(), name: "Commander's Strike", note: "", costResourceId: SUPERIORITY_ID, costAmount: 1 },
       { id: cryptoId(), name: "Feinting Attack", note: "", costResourceId: SUPERIORITY_ID, costAmount: 1 }
     ]},
-    free: { max: 1, available: 1, spent: null, items: [
+    free: { max: 1, available: 1, spent: null, collapsed: false, items: [
       { id: cryptoId(), name: "Bait and Switch", note: "movement", costResourceId: SUPERIORITY_ID, costAmount: 1 },
       { id: cryptoId(), name: "Distracting Strike", note: "on dealing weapon damage", costResourceId: SUPERIORITY_ID, costAmount: 1 },
       { id: cryptoId(), name: "Goading Attack", note: "on dealing weapon damage", costResourceId: SUPERIORITY_ID, costAmount: 1 }
     ]},
-    reaction: { max: 1, available: 1, spent: null, items: [
+    reaction: { max: 1, available: 1, spent: null, collapsed: false, items: [
       { id: cryptoId(), name: "Absorb Elements", note: "spell, on damage" },
       { id: cryptoId(), name: "Protection (Fighting Style)", note: "ally within 5ft is attacked" }
     ]}
   },
   resources: [
     { id: SUPERIORITY_ID, name: "Superiority Dice", current: 6, max: 6, recovery: "long", note: "" },
-    { id: cryptoId(), name: "Ring of the Ram", current: 3, max: 3, recovery: "dawn", note: "1d3 charges return at dawn" },
+    { id: RING_ID, name: "Ring of the Ram", current: 3, max: 3, recovery: "dawn", note: "1d3 charges return at dawn" },
     { id: cryptoId(), name: "Arcane Restoration", current: 1, max: 1, recovery: "long", note: "" }
   ]
 };
 
 let data = null;
+let editFlags = {}; // transient UI state only — never persisted, always starts false on load
+
+function migrate(d){
+  if(!d || typeof d !== 'object') d = {};
+  if(typeof d.name !== 'string') d.name = '';
+  if(!d.buckets || typeof d.buckets !== 'object') d.buckets = {};
+  ['action','bonus','free','reaction'].forEach(k => {
+    if(!d.buckets[k] || typeof d.buckets[k] !== 'object'){
+      d.buckets[k] = JSON.parse(JSON.stringify(defaultData.buckets[k]));
+    }
+    if(!Array.isArray(d.buckets[k].items)) d.buckets[k].items = [];
+    if(typeof d.buckets[k].max !== 'number') d.buckets[k].max = 1;
+    if(typeof d.buckets[k].available !== 'number') d.buckets[k].available = d.buckets[k].max;
+    if(typeof d.buckets[k].collapsed !== 'boolean') d.buckets[k].collapsed = false;
+  });
+  if(!Array.isArray(d.resources)) d.resources = [];
+  const hasSuperiority = d.resources.some(r => r && r.name === 'Superiority Dice');
+  if(!hasSuperiority){
+    d.resources.unshift({ id: SUPERIORITY_ID, name: 'Superiority Dice', current: 6, max: 6, recovery: 'long', note: '' });
+  }
+  const ringRes = d.resources.find(r => r && r.name === 'Ring of the Ram');
+  if(ringRes){
+    const alreadyLinked = Object.values(d.buckets).some(bucket =>
+      bucket.items.some(it => it.costResourceId === ringRes.id)
+    );
+    if(!alreadyLinked){
+      d.buckets.action.items.push({
+        id: cryptoId(), name: 'Ring of the Ram', note: '',
+        costResourceId: ringRes.id, costAmount: 1, multiCharge: true, chargeChoice: 1
+      });
+    }
+  }
+  return d;
+}
 
 function load(){
   try{
@@ -246,6 +323,8 @@ function load(){
   } catch(e){
     data = JSON.parse(JSON.stringify(defaultData));
   }
+  data = migrate(data);
+  save();
   render();
 }
 
@@ -271,13 +350,51 @@ function renderBucket(key){
   const meta = bucketMeta(key);
   const full = b.available >= b.max && b.max > 0;
   const lastUsedItem = b.items.find(i => i.id === b.spent);
+  const pillHtml = `<span class="pill ${full?'full':''}" style="${full?`background:${meta.color}`:''}">${b.available}/${b.max}</span>`;
 
-  const itemsHtml = b.items.map(it => {
+  if(b.collapsed){
+    const sub = lastUsedItem ? `— ${escapeHtml(lastUsedItem.name)}` : (b.available<=0 ? '— spent' : '');
+    return `
+      <div class="bucket">
+        <div class="bucket-head collapsed-head">
+          <div class="bucket-title"><span class="dot" style="background:${meta.color}"></span>${meta.label} <span class="collapsed-sub">${sub}</span></div>
+          <div class="head-controls">
+            ${pillHtml}
+            <button class="chevron-btn" data-action="toggle-collapse" data-bucket="${key}">▾</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  const editMode = !!editFlags[key];
+
+  const itemsHtml = b.items.map((it, idx) => {
+    if(editMode){
+      return `
+        <div class="item" data-bucket="${key}" data-item="${it.id}">
+          <div class="info">
+            <div class="iname">${escapeHtml(it.name)}</div>
+            ${it.note ? `<div class="inote">${escapeHtml(it.note)}</div>` : ''}
+          </div>
+          <div class="move-controls">
+            <button class="cs-btn" data-action="move-up" data-bucket="${key}" data-item="${it.id}" ${idx===0?'disabled':''}>▲</button>
+            <button class="cs-btn" data-action="move-down" data-bucket="${key}" data-item="${it.id}" ${idx===b.items.length-1?'disabled':''}>▼</button>
+          </div>
+          <button class="del" data-action="delete-item" data-bucket="${key}" data-item="${it.id}">×</button>
+        </div>`;
+    }
     const isSpentItem = it.id === b.spent;
     const dimmed = b.available <= 0;
     const linkedRes = it.costResourceId ? data.resources.find(r => r.id === it.costResourceId) : null;
-    const blocked = linkedRes && linkedRes.current <= 0;
-    const costBadge = linkedRes ? `<span class="cost-badge">${escapeHtml(linkedRes.name)}${blocked ? ' · 0 left' : ''}</span>` : '';
+    const amount = it.multiCharge ? (it.chargeChoice || 1) : (it.costAmount || 1);
+    const blocked = linkedRes && linkedRes.current < amount;
+    const costBadge = linkedRes ? `<span class="cost-badge">${escapeHtml(linkedRes.name)}${it.multiCharge ? ` ×${amount}` : ''}${blocked ? ' · short' : ''}</span>` : '';
+    const stepperHtml = (it.multiCharge && linkedRes) ? `
+        <div class="charge-stepper">
+          <button class="cs-btn" data-action="charge-dec" data-bucket="${key}" data-item="${it.id}">–</button>
+          <span class="cs-val">${amount}</span>
+          <button class="cs-btn" data-action="charge-inc" data-bucket="${key}" data-item="${it.id}">+</button>
+        </div>` : '';
     return `
       <div class="item ${dimmed?'used':''} ${blocked?'no-resource':''}" style="${isSpentItem? `border-color:${meta.color}; background:${meta.dim}`:''}"
            data-bucket="${key}" data-item="${it.id}">
@@ -286,31 +403,39 @@ function renderBucket(key){
           ${it.note ? `<div class="inote">${escapeHtml(it.note)}</div>` : ''}
         </div>
         ${costBadge}
-        <button class="del" data-action="delete-item" data-bucket="${key}" data-item="${it.id}">×</button>
+        ${stepperHtml}
       </div>`;
   }).join('');
 
   const costOptions = data.resources.map(r => `<option value="${r.id}">${escapeHtml(r.name)}</option>`).join('');
 
-  return `
-    <div class="bucket">
-      <div class="bucket-head">
-        <div class="bucket-title"><span class="dot" style="background:${meta.color}"></span>${meta.label}</div>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <button class="rest-btn" style="padding:4px 8px;" data-action="boost" data-bucket="${key}">+1</button>
-          <span class="pill ${full?'full':''}" style="${full?`background:${meta.color}`:''}">${b.available}/${b.max}</span>
-        </div>
-      </div>
-      <div class="last-used">${lastUsedItem ? `Used: ${escapeHtml(lastUsedItem.name)}` : (b.available<=0 ? 'Spent this turn' : '')}</div>
-      <div class="items">${itemsHtml || '<div class="hint">No entries yet — add one below.</div>'}</div>
+  const addRowHtml = editMode ? `
       <div class="add-row">
         <input type="text" placeholder="Add ${meta.label.toLowerCase()}…" data-add="${key}" />
         <select class="cost-select" data-cost="${key}">
           <option value="">No cost</option>
           ${costOptions}
         </select>
+        <label class="multi-toggle"><input type="checkbox" data-multi="${key}" /> multi-charge</label>
         <button data-action="add" data-bucket="${key}">Add</button>
+      </div>` : '';
+
+  return `
+    <div class="bucket">
+      <div class="bucket-head">
+        <div class="bucket-title"><span class="dot" style="background:${meta.color}"></span>${meta.label}</div>
+        <div class="head-controls">
+          ${editMode ? '' : `
+          <button class="step-btn" data-action="shrink" data-bucket="${key}">–1</button>
+          <button class="step-btn" data-action="boost" data-bucket="${key}">+1</button>`}
+          ${pillHtml}
+          <button class="edit-toggle ${editMode?'active':''}" data-action="toggle-edit" data-bucket="${key}">${editMode ? 'Done' : 'Edit'}</button>
+          <button class="chevron-btn" data-action="toggle-collapse" data-bucket="${key}">▴</button>
+        </div>
       </div>
+      <div class="last-used">${lastUsedItem ? `Used: ${escapeHtml(lastUsedItem.name)}` : (b.available<=0 ? 'Spent this turn' : '')}</div>
+      <div class="items">${itemsHtml || '<div class="hint">No entries yet — tap Edit to add one.</div>'}</div>
+      ${addRowHtml}
     </div>`;
 }
 
@@ -360,10 +485,28 @@ function escapeHtml(s){
 }
 
 function render(){
-  document.getElementById('charName').value = data.name || '';
-  document.getElementById('main').innerHTML =
-    renderBucket('action') + renderBucket('bonus') + renderBucket('free') + renderBucket('reaction') + renderResources();
-  bindDynamicEvents();
+  try{
+    document.getElementById('charName').value = data.name || '';
+    document.getElementById('main').innerHTML =
+      renderBucket('action') + renderBucket('bonus') + renderBucket('free') + renderBucket('reaction') + renderResources();
+    bindDynamicEvents();
+  } catch(e){
+    console.error('render failed', e);
+    const main = document.getElementById('main');
+    if(main){
+      main.innerHTML = `<div class="hint" style="padding:20px;color:var(--danger);line-height:1.5;">
+        Something went wrong displaying the tracker (${escapeHtml(e.message)}).<br><br>
+        Your saved data is still on this device. Open Safari's developer console for details, or paste your last backup text into the box below if you have one.
+      </div>
+      <div class="add-row" style="padding:8px;">
+        <textarea id="backupBox" rows="3" style="width:100%;background:var(--surface-2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px;font-size:11px;font-family:ui-monospace,monospace;"></textarea>
+      </div>
+      <div class="add-row" style="padding:0 8px 8px;">
+        <button data-action="import" style="flex:1;">Restore from box</button>
+      </div>`;
+      bindDynamicEvents();
+    }
+  }
 }
 
 function bindDynamicEvents(){
@@ -377,9 +520,9 @@ function bindDynamicEvents(){
       if(item && item.costResourceId){
         const res = data.resources.find(r => r.id === item.costResourceId);
         if(res){
-          const amt = item.costAmount || 1;
+          const amt = item.multiCharge ? (item.chargeChoice || 1) : (item.costAmount || 1);
           if(res.current < amt){
-            alert(`No ${res.name} left — this slot wasn't spent.`);
+            alert(`Only ${res.current} ${res.name} left — this needs ${amt}. The slot wasn't spent.`);
             return;
           }
           res.current -= amt;
@@ -387,6 +530,7 @@ function bindDynamicEvents(){
       }
       b.available -= 1;
       b.spent = id;
+      if(b.available <= 0) b.collapsed = true;
       save(); render();
     };
   });
@@ -403,15 +547,21 @@ function bindDynamicEvents(){
       const key = el.dataset.bucket;
       const input = document.querySelector(`[data-add="${key}"]`);
       const costSelect = document.querySelector(`[data-cost="${key}"]`);
+      const multiCheckbox = document.querySelector(`[data-multi="${key}"]`);
       const name = input.value.trim();
       if(!name) return;
       const newItem = { id: cryptoId(), name, note: "" };
       if(costSelect && costSelect.value){
         newItem.costResourceId = costSelect.value;
         newItem.costAmount = 1;
+        if(multiCheckbox && multiCheckbox.checked){
+          newItem.multiCharge = true;
+          newItem.chargeChoice = 1;
+        }
       }
       data.buckets[key].items.push(newItem);
       input.value = '';
+      if(multiCheckbox) multiCheckbox.checked = false;
       save(); render();
     };
   });
@@ -420,6 +570,72 @@ function bindDynamicEvents(){
       const key = el.dataset.bucket;
       data.buckets[key].max += 1;
       data.buckets[key].available += 1;
+      save(); render();
+    };
+  });
+  document.querySelectorAll('[data-action="shrink"]').forEach(el => {
+    el.onclick = () => {
+      const key = el.dataset.bucket;
+      const b = data.buckets[key];
+      b.max = Math.max(1, b.max - 1);
+      b.available = Math.min(b.available, b.max);
+      save(); render();
+    };
+  });
+  document.querySelectorAll('[data-action="toggle-collapse"]').forEach(el => {
+    el.onclick = () => {
+      const key = el.dataset.bucket;
+      data.buckets[key].collapsed = !data.buckets[key].collapsed;
+      if(data.buckets[key].collapsed) editFlags[key] = false;
+      save(); render();
+    };
+  });
+  document.querySelectorAll('[data-action="toggle-edit"]').forEach(el => {
+    el.onclick = () => {
+      const key = el.dataset.bucket;
+      editFlags[key] = !editFlags[key];
+      render();
+    };
+  });
+  document.querySelectorAll('[data-action="move-up"]').forEach(el => {
+    el.onclick = () => {
+      const key = el.dataset.bucket, id = el.dataset.item;
+      const items = data.buckets[key].items;
+      const idx = items.findIndex(i => i.id === id);
+      if(idx > 0){
+        [items[idx-1], items[idx]] = [items[idx], items[idx-1]];
+        save(); render();
+      }
+    };
+  });
+  document.querySelectorAll('[data-action="move-down"]').forEach(el => {
+    el.onclick = () => {
+      const key = el.dataset.bucket, id = el.dataset.item;
+      const items = data.buckets[key].items;
+      const idx = items.findIndex(i => i.id === id);
+      if(idx >= 0 && idx < items.length - 1){
+        [items[idx], items[idx+1]] = [items[idx+1], items[idx]];
+        save(); render();
+      }
+    };
+  });
+  document.querySelectorAll('[data-action="charge-inc"]').forEach(el => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      const key = el.dataset.bucket, id = el.dataset.item;
+      const item = data.buckets[key].items.find(i => i.id === id);
+      const res = item && item.costResourceId ? data.resources.find(r => r.id === item.costResourceId) : null;
+      const cap = res ? res.max : 9;
+      item.chargeChoice = Math.min(cap, (item.chargeChoice || 1) + 1);
+      save(); render();
+    };
+  });
+  document.querySelectorAll('[data-action="charge-dec"]').forEach(el => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      const key = el.dataset.bucket, id = el.dataset.item;
+      const item = data.buckets[key].items.find(i => i.id === id);
+      item.chargeChoice = Math.max(1, (item.chargeChoice || 1) - 1);
       save(); render();
     };
   });
@@ -478,7 +694,7 @@ function bindDynamicEvents(){
       try{
         const parsed = JSON.parse(box.value);
         if(!parsed.buckets || !parsed.resources) throw new Error('shape');
-        data = parsed;
+        data = migrate(parsed);
         save(); render();
       } catch(e){
         alert("That text doesn't look like a valid backup — nothing was changed.");
@@ -496,6 +712,8 @@ document.getElementById('nextTurn').onclick = () => {
   ['action','bonus','free','reaction'].forEach(k => {
     data.buckets[k].available = data.buckets[k].max;
     data.buckets[k].spent = null;
+    data.buckets[k].collapsed = false;
+    editFlags[k] = false;
   });
   save(); render();
 };
