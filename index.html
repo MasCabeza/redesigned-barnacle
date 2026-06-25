@@ -2,8 +2,6 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
-<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -165,6 +163,13 @@
     white-space:nowrap;flex:0 0 auto;
   }
   .multi-toggle input{width:14px;height:14px;}
+  .edit-text-input{
+    display:block;width:100%;background:var(--surface-2);border:1px solid var(--border);
+    color:var(--text);border-radius:6px;padding:6px 8px;font-size:14px;font-family:inherit;
+    margin-bottom:4px;
+  }
+  .edit-text-input.note-input{font-size:12px;color:var(--muted);margin-bottom:0;}
+  .edit-text-input:focus{outline:none;border-color:var(--text);}
 
   .add-row{
     display:flex;gap:6px;padding:6px 8px 10px;flex-wrap:wrap;
@@ -256,30 +261,46 @@ const RING_ID = cryptoId();
 
 const defaultData = {
   name: "",
+  resourcesCollapsed: true,
   buckets: {
     action: { max: 1, available: 1, spent: null, collapsed: false, items: [
-      { id: cryptoId(), name: "Attack", note: "" },
-      { id: cryptoId(), name: "Ring of the Ram", note: "", costResourceId: RING_ID, costAmount: 1, multiCharge: true, chargeChoice: 1 }
+      { id: cryptoId(), seedKey: "attack", name: "Attack", note: "" },
+      { id: cryptoId(), seedKey: "ring-of-the-ram-action", name: "Ring of the Ram", note: "", costResourceId: RING_ID, costAmount: 1, multiCharge: true, chargeChoice: 1 }
     ]},
     bonus: { max: 1, available: 1, spent: null, collapsed: false, items: [
-      { id: cryptoId(), name: "Commander's Strike", note: "", costResourceId: SUPERIORITY_ID, costAmount: 1 },
-      { id: cryptoId(), name: "Feinting Attack", note: "", costResourceId: SUPERIORITY_ID, costAmount: 1 }
+      { id: cryptoId(), seedKey: "commanders-strike", name: "Commander's Strike", note: "", costResourceId: SUPERIORITY_ID, costAmount: 1 },
+      { id: cryptoId(), seedKey: "feinting-attack", name: "Feinting Attack", note: "", costResourceId: SUPERIORITY_ID, costAmount: 1 }
     ]},
     free: { max: 1, available: 1, spent: null, collapsed: false, items: [
-      { id: cryptoId(), name: "Bait and Switch", note: "movement", costResourceId: SUPERIORITY_ID, costAmount: 1 },
-      { id: cryptoId(), name: "Distracting Strike", note: "on dealing weapon damage", costResourceId: SUPERIORITY_ID, costAmount: 1 },
-      { id: cryptoId(), name: "Goading Attack", note: "on dealing weapon damage", costResourceId: SUPERIORITY_ID, costAmount: 1 }
+      { id: cryptoId(), seedKey: "bait-and-switch", name: "Bait and Switch", note: "movement", costResourceId: SUPERIORITY_ID, costAmount: 1 },
+      { id: cryptoId(), seedKey: "distracting-strike", name: "Distracting Strike", note: "on dealing weapon damage", costResourceId: SUPERIORITY_ID, costAmount: 1 },
+      { id: cryptoId(), seedKey: "goading-attack", name: "Goading Attack", note: "on dealing weapon damage", costResourceId: SUPERIORITY_ID, costAmount: 1 }
     ]},
     reaction: { max: 1, available: 1, spent: null, collapsed: false, items: [
-      { id: cryptoId(), name: "Absorb Elements", note: "spell, on damage" },
-      { id: cryptoId(), name: "Protection (Fighting Style)", note: "ally within 5ft is attacked" }
+      { id: cryptoId(), seedKey: "absorb-elements", name: "Absorb Elements", note: "spell, on damage" },
+      { id: cryptoId(), seedKey: "protection-fighting-style", name: "Protection (Fighting Style)", note: "ally within 5ft is attacked" }
     ]}
   },
   resources: [
-    { id: SUPERIORITY_ID, name: "Superiority Dice", current: 6, max: 6, recovery: "long", note: "" },
-    { id: RING_ID, name: "Ring of the Ram", current: 3, max: 3, recovery: "dawn", note: "1d3 charges return at dawn" },
-    { id: cryptoId(), name: "Arcane Restoration", current: 1, max: 1, recovery: "long", note: "" }
+    { id: SUPERIORITY_ID, seedKey: "superiority-dice", name: "Superiority Dice", current: 6, max: 6, recovery: "long", note: "" },
+    { id: RING_ID, seedKey: "ring-of-the-ram", name: "Ring of the Ram", current: 3, max: 3, recovery: "dawn", note: "1d3 charges return at dawn" },
+    { id: cryptoId(), seedKey: "arcane-restoration", name: "Arcane Restoration", current: 1, max: 1, recovery: "long", note: "" }
   ]
+};
+
+// Name -> seedKey lookup tables, used ONLY as a one-time upgrade bridge for data saved
+// before an entry had a tag at all. Nothing at runtime ever identifies anything by name —
+// every real connection (cost links, move/delete/spent-tracking) already runs on `id`.
+const SEED_ITEM_NAME_MAP = {
+  action: { 'Attack': 'attack', 'Ring of the Ram': 'ring-of-the-ram-action' },
+  bonus: { "Commander's Strike": 'commanders-strike', 'Feinting Attack': 'feinting-attack' },
+  free: { 'Bait and Switch': 'bait-and-switch', 'Distracting Strike': 'distracting-strike', 'Goading Attack': 'goading-attack' },
+  reaction: { 'Absorb Elements': 'absorb-elements', 'Protection (Fighting Style)': 'protection-fighting-style' }
+};
+const SEED_RESOURCE_NAME_MAP = {
+  'Superiority Dice': 'superiority-dice',
+  'Ring of the Ram': 'ring-of-the-ram',
+  'Arcane Restoration': 'arcane-restoration'
 };
 
 let data = null;
@@ -288,6 +309,7 @@ let editFlags = {}; // transient UI state only — never persisted, always start
 function migrate(d){
   if(!d || typeof d !== 'object') d = {};
   if(typeof d.name !== 'string') d.name = '';
+  if(typeof d.resourcesCollapsed !== 'boolean') d.resourcesCollapsed = true;
   if(!d.buckets || typeof d.buckets !== 'object') d.buckets = {};
   ['action','bonus','free','reaction'].forEach(k => {
     if(!d.buckets[k] || typeof d.buckets[k] !== 'object'){
@@ -297,20 +319,32 @@ function migrate(d){
     if(typeof d.buckets[k].max !== 'number') d.buckets[k].max = 1;
     if(typeof d.buckets[k].available !== 'number') d.buckets[k].available = d.buckets[k].max;
     if(typeof d.buckets[k].collapsed !== 'boolean') d.buckets[k].collapsed = false;
+    // One-time upgrade: tag any pre-existing default item by its old name, ONLY if it
+    // doesn't already have a tag. If you renamed it before this update shipped, it's
+    // untagged forever — harmless, since nothing currently reads item-level seedKeys.
+    const nameMap = SEED_ITEM_NAME_MAP[k] || {};
+    d.buckets[k].items.forEach(it => {
+      if(it && !it.seedKey && nameMap[it.name]) it.seedKey = nameMap[it.name];
+    });
   });
   if(!Array.isArray(d.resources)) d.resources = [];
-  const hasSuperiority = d.resources.some(r => r && r.name === 'Superiority Dice');
+  d.resources.forEach(r => {
+    if(r && !r.seedKey && SEED_RESOURCE_NAME_MAP[r.name]){
+      r.seedKey = SEED_RESOURCE_NAME_MAP[r.name];
+    }
+  });
+  const hasSuperiority = d.resources.some(r => r && r.seedKey === 'superiority-dice');
   if(!hasSuperiority){
-    d.resources.unshift({ id: SUPERIORITY_ID, name: 'Superiority Dice', current: 6, max: 6, recovery: 'long', note: '' });
+    d.resources.unshift({ id: SUPERIORITY_ID, seedKey: 'superiority-dice', name: 'Superiority Dice', current: 6, max: 6, recovery: 'long', note: '' });
   }
-  const ringRes = d.resources.find(r => r && r.name === 'Ring of the Ram');
+  const ringRes = d.resources.find(r => r && r.seedKey === 'ring-of-the-ram');
   if(ringRes){
     const alreadyLinked = Object.values(d.buckets).some(bucket =>
       bucket.items.some(it => it.costResourceId === ringRes.id)
     );
     if(!alreadyLinked){
       d.buckets.action.items.push({
-        id: cryptoId(), name: 'Ring of the Ram', note: '',
+        id: cryptoId(), seedKey: 'ring-of-the-ram-action', name: ringRes.name, note: '',
         costResourceId: ringRes.id, costAmount: 1, multiCharge: true, chargeChoice: 1
       });
     }
@@ -375,8 +409,8 @@ function renderBucket(key){
       return `
         <div class="item" data-bucket="${key}" data-item="${it.id}">
           <div class="info">
-            <div class="iname">${escapeHtml(it.name)}</div>
-            ${it.note ? `<div class="inote">${escapeHtml(it.note)}</div>` : ''}
+            <input type="text" class="edit-text-input" value="${escapeHtml(it.name)}" placeholder="Name" autocomplete="off" data-bucket="${key}" data-item="${it.id}" data-field="name" />
+            <input type="text" class="edit-text-input note-input" value="${escapeHtml(it.note||'')}" placeholder="Subtext (optional)" autocomplete="off" data-bucket="${key}" data-item="${it.id}" data-field="note" />
           </div>
           <div class="move-controls">
             <button class="cs-btn" data-action="move-up" data-bucket="${key}" data-item="${it.id}" ${idx===0?'disabled':''}>▲</button>
@@ -442,7 +476,46 @@ function renderBucket(key){
 }
 
 function renderResources(){
-  const items = data.resources.map(r => {
+  const collapsed = !!data.resourcesCollapsed;
+  const editMode = !!editFlags['resources'];
+  const countPill = `<span class="pill">${data.resources.length}</span>`;
+
+  if(collapsed){
+    return `
+    <div class="section-label">Charges &amp; Limited Uses</div>
+    <div class="bucket">
+      <div class="bucket-head collapsed-head">
+        <div class="bucket-title"><span class="dot" style="background:var(--resource)"></span>Resources</div>
+        <div class="head-controls">
+          ${countPill}
+          <button class="chevron-btn" data-action="toggle-res-collapse">▾</button>
+        </div>
+      </div>
+    </div>
+    ${renderBackupSection()}`;
+  }
+
+  const items = data.resources.map((r, idx) => {
+    if(editMode){
+      return `
+        <div class="res-item">
+          <div class="info">
+            <input type="text" class="edit-text-input" value="${escapeHtml(r.name)}" placeholder="Name" autocomplete="off" data-res="${r.id}" data-field="name" />
+            <input type="text" class="edit-text-input note-input" value="${escapeHtml(r.note||'')}" placeholder="Subtext (optional)" autocomplete="off" data-res="${r.id}" data-field="note" />
+            <div class="inote" style="display:flex;align-items:center;gap:6px;margin-top:6px;">
+              Max
+              <button class="cs-btn" data-action="res-max-dec" data-res="${r.id}">–</button>
+              <span class="cs-val">${r.max}</span>
+              <button class="cs-btn" data-action="res-max-inc" data-res="${r.id}">+</button>
+            </div>
+          </div>
+          <div class="move-controls">
+            <button class="cs-btn" data-action="res-move-up" data-res="${r.id}" ${idx===0?'disabled':''}>▲</button>
+            <button class="cs-btn" data-action="res-move-down" data-res="${r.id}" ${idx===data.resources.length-1?'disabled':''}>▼</button>
+          </div>
+          <button class="del" data-action="delete-res" data-res="${r.id}">×</button>
+        </div>`;
+    }
     return `
       <div class="res-item">
         <div class="info">
@@ -457,20 +530,35 @@ function renderResources(){
           <div class="val">${r.current}/${r.max}</div>
           <button data-action="inc" data-res="${r.id}">+</button>
         </div>
-        <button class="del" data-action="delete-res" data-res="${r.id}">×</button>
       </div>`;
   }).join('');
 
-  return `
-    <div class="section-label">Charges &amp; Limited Uses</div>
-    <div class="bucket">
-      <div class="items" style="padding-top:8px;">${items || '<div class="hint">No tracked resources yet — add one below.</div>'}</div>
+  const addRowHtml = editMode ? `
       <div class="add-row">
         <input type="text" placeholder="Resource name…" data-add="resource-name" />
         <input type="text" placeholder="Max" inputmode="numeric" style="flex:0 0 50px;" data-add="resource-max" />
         <button data-action="add-resource">Add</button>
+      </div>` : '';
+
+  return `
+    <div class="section-label">Charges &amp; Limited Uses</div>
+    <div class="bucket">
+      <div class="bucket-head">
+        <div class="bucket-title"><span class="dot" style="background:var(--resource)"></span>Resources</div>
+        <div class="head-controls">
+          ${countPill}
+          <button class="edit-toggle ${editMode?'active':''}" data-action="toggle-res-edit">${editMode ? 'Done' : 'Edit'}</button>
+          <button class="chevron-btn" data-action="toggle-res-collapse">▴</button>
+        </div>
       </div>
+      <div class="items" style="padding-top:8px;">${items || '<div class="hint">No tracked resources yet — tap Edit to add one.</div>'}</div>
+      ${addRowHtml}
     </div>
+    ${renderBackupSection()}`;
+}
+
+function renderBackupSection(){
+  return `
     <div class="section-label">Backup</div>
     <div class="bucket" style="padding:10px;">
       <div class="hint" style="padding:0 4px 8px;">Copy this into Notes after a level-up or big change. Paste it back in to restore if anything gets wiped.</div>
@@ -662,6 +750,71 @@ function bindDynamicEvents(){
       save(); render();
     };
   });
+  const resCollapseBtn = document.querySelector('[data-action="toggle-res-collapse"]');
+  if(resCollapseBtn){
+    resCollapseBtn.onclick = () => {
+      data.resourcesCollapsed = !data.resourcesCollapsed;
+      if(data.resourcesCollapsed) editFlags['resources'] = false;
+      save(); render();
+    };
+  }
+  const resEditBtn = document.querySelector('[data-action="toggle-res-edit"]');
+  if(resEditBtn){
+    resEditBtn.onclick = () => {
+      editFlags['resources'] = !editFlags['resources'];
+      render();
+    };
+  }
+  document.querySelectorAll('[data-action="res-move-up"]').forEach(el => {
+    el.onclick = () => {
+      const id = el.dataset.res;
+      const idx = data.resources.findIndex(r => r.id === id);
+      if(idx > 0){
+        [data.resources[idx-1], data.resources[idx]] = [data.resources[idx], data.resources[idx-1]];
+        save(); render();
+      }
+    };
+  });
+  document.querySelectorAll('[data-action="res-move-down"]').forEach(el => {
+    el.onclick = () => {
+      const id = el.dataset.res;
+      const idx = data.resources.findIndex(r => r.id === id);
+      if(idx >= 0 && idx < data.resources.length - 1){
+        [data.resources[idx], data.resources[idx+1]] = [data.resources[idx+1], data.resources[idx]];
+        save(); render();
+      }
+    };
+  });
+  document.querySelectorAll('[data-action="res-max-inc"]').forEach(el => {
+    el.onclick = () => {
+      const r = data.resources.find(x => x.id === el.dataset.res);
+      r.max += 1;
+      r.current += 1;
+      save(); render();
+    };
+  });
+  document.querySelectorAll('[data-action="res-max-dec"]').forEach(el => {
+    el.onclick = () => {
+      const r = data.resources.find(x => x.id === el.dataset.res);
+      r.max = Math.max(1, r.max - 1);
+      r.current = Math.min(r.current, r.max);
+      save(); render();
+    };
+  });
+  document.querySelectorAll('.edit-text-input').forEach(el => {
+    el.oninput = () => {
+      const field = el.dataset.field;
+      if(el.dataset.bucket){
+        const item = data.buckets[el.dataset.bucket].items.find(i => i.id === el.dataset.item);
+        if(item) item[field] = el.value;
+      } else if(el.dataset.res){
+        const r = data.resources.find(x => x.id === el.dataset.res);
+        if(r) r[field] = el.value;
+      }
+      save(); // persist every keystroke, but skip render() so the input never loses focus
+    };
+    el.onblur = () => render(); // now safe to re-sync any derived display (e.g. "Used: X" labels)
+  });
   document.querySelectorAll('[data-action="recovery"]').forEach(el => {
     el.onchange = () => {
       const r = data.resources.find(x => x.id === el.dataset.res);
@@ -717,6 +870,7 @@ document.getElementById('nextTurn').onclick = () => {
     data.buckets[k].collapsed = false;
     editFlags[k] = false;
   });
+  editFlags['resources'] = false;
   save(); render();
 };
 
