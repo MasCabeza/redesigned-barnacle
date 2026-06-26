@@ -229,14 +229,48 @@
     letter-spacing:1px;margin:18px 4px 6px;font-weight:700;
   }
   .hint{font-size:12px;color:var(--muted);padding:2px 4px 10px;}
+
+  /* character switcher */
+  .char-switcher{margin-bottom:6px;}
+  .char-switcher-top{display:flex;justify-content:flex-end;margin-bottom:2px;}
+  .char-group-label{
+    font-size:10px;color:var(--muted);text-transform:uppercase;
+    letter-spacing:0.8px;font-weight:700;margin:6px 2px 4px;
+  }
+  .char-chip-row{
+    display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;
+    -webkit-overflow-scrolling:touch;
+  }
+  .char-chip{
+    flex:0 0 auto;background:var(--surface);border:1px solid var(--border);
+    color:var(--muted);border-radius:999px;padding:6px 12px;font-size:13px;
+    font-weight:600;white-space:nowrap;font-family:inherit;
+  }
+  .char-chip.active{background:var(--text);color:var(--bg);border-color:var(--text);}
+  .char-list{display:flex;flex-direction:column;gap:4px;margin-bottom:4px;}
+  .char-row{
+    display:flex;align-items:center;gap:8px;padding:8px;border-radius:10px;
+    background:var(--surface);border:1px solid var(--border);
+  }
+  .char-row.locked{opacity:0.85;}
+  .char-row .info{flex:1;min-width:0;}
+  .char-row .iname{font-size:14px;font-weight:600;}
+  .char-row .inote{font-size:11px;color:var(--muted);margin-top:1px;}
+  .dup-btn{
+    background:var(--surface-2);border:1px solid var(--border);color:var(--text);
+    border-radius:7px;font-size:12px;font-weight:700;padding:5px 8px;white-space:nowrap;
+    flex-shrink:0;
+  }
 </style>
 </head>
 <body>
 <div id="app">
   <header>
     <div class="name-row">
+      <button class="chevron-btn" id="charSwitchToggle" data-action="toggle-char-switcher">▾</button>
       <input id="charName" placeholder="Character name" />
     </div>
+    <div id="charSwitcher"></div>
     <div class="rest-row">
       <button class="rest-btn" id="shortRestBtn">Short Rest</button>
       <button class="rest-btn" id="longRestBtn">Long Rest</button>
@@ -303,11 +337,204 @@ const SEED_RESOURCE_NAME_MAP = {
   'Arcane Restoration': 'arcane-restoration'
 };
 
-let data = null;
+let roster = [];      // every character: player characters AND the locked example templates
+let activeId = null;  // id of whichever character is currently on screen
+let data = null;      // direct reference to the active character object inside `roster` —
+                       // mutating data.foo mutates the roster entry in place, same object.
 let editFlags = {}; // transient UI state only — never persisted, always starts false on load
+let switcherOpen = false; // is the character switcher panel expanded? hidden by default, same
+                           // transient/never-persisted philosophy as editFlags — the default view
+                           // is just the character name, exactly like the original single-character app.
+
+// Base-class-only level-3 kits for the 12 core PHB classes (2014 rules), no subclass content,
+// since subclass varies player to player. Spell slot counts use the standard full-caster /
+// half-caster / Pact Magic tables at character level 3. These ship as locked "Examples /
+// Templates" characters — see CLASS_TEMPLATES usage in migrateRoster() and buildTemplateCharacter().
+const CLASS_TEMPLATES = {
+  barbarian: { label:'Barbarian',
+    resources:[{key:'rage',name:'Rage',max:3,recovery:'long',note:''}],
+    action:[{name:'Attack',note:''}],
+    bonus:[{name:'Rage',note:'Enter a rage',costKey:'rage',costAmount:1}], free:[], reaction:[] },
+  bard: { label:'Bard',
+    resources:[
+      {key:'inspiration',name:'Bardic Inspiration',max:3,recovery:'long',note:'= Charisma modifier — adjust to match your sheet'},
+      {key:'slot1',name:'Spell Slots (1st)',max:4,recovery:'long',note:''},
+      {key:'slot2',name:'Spell Slots (2nd)',max:2,recovery:'long',note:''}
+    ],
+    action:[{name:'Attack',note:''},
+      {name:'Cast a Spell (1st level)',note:'',costKey:'slot1',costAmount:1},
+      {name:'Cast a Spell (2nd level)',note:'',costKey:'slot2',costAmount:1}],
+    bonus:[{name:'Bardic Inspiration',note:'Give an ally a d6 to add to a roll',costKey:'inspiration',costAmount:1}],
+    free:[], reaction:[] },
+  cleric: { label:'Cleric',
+    resources:[
+      {key:'channel',name:'Channel Divinity',max:1,recovery:'short',note:'Effect depends on Divine Domain'},
+      {key:'slot1',name:'Spell Slots (1st)',max:4,recovery:'long',note:''},
+      {key:'slot2',name:'Spell Slots (2nd)',max:2,recovery:'long',note:''}
+    ],
+    action:[{name:'Attack',note:''},
+      {name:'Channel Divinity',note:'Domain-specific effect',costKey:'channel',costAmount:1},
+      {name:'Cast a Spell (1st level)',note:'',costKey:'slot1',costAmount:1},
+      {name:'Cast a Spell (2nd level)',note:'',costKey:'slot2',costAmount:1}],
+    bonus:[], free:[], reaction:[] },
+  druid: { label:'Druid',
+    resources:[
+      {key:'wildshape',name:'Wild Shape',max:2,recovery:'short',note:''},
+      {key:'slot1',name:'Spell Slots (1st)',max:4,recovery:'long',note:''},
+      {key:'slot2',name:'Spell Slots (2nd)',max:2,recovery:'long',note:''}
+    ],
+    action:[{name:'Attack',note:''},
+      {name:'Wild Shape',note:'Transform into a beast',costKey:'wildshape',costAmount:1},
+      {name:'Cast a Spell (1st level)',note:'',costKey:'slot1',costAmount:1},
+      {name:'Cast a Spell (2nd level)',note:'',costKey:'slot2',costAmount:1}],
+    bonus:[], free:[], reaction:[] },
+  fighter: { label:'Fighter',
+    resources:[
+      {key:'secondwind',name:'Second Wind',max:1,recovery:'short',note:''},
+      {key:'actionsurge',name:'Action Surge',max:1,recovery:'short',note:''}
+    ],
+    action:[{name:'Attack',note:''}],
+    bonus:[{name:'Second Wind',note:'Regain 1d10 + fighter level HP',costKey:'secondwind',costAmount:1}],
+    free:[{name:'Action Surge',note:'Take one additional action this turn — then tap +1 on Action',costKey:'actionsurge',costAmount:1}],
+    reaction:[] },
+  monk: { label:'Monk',
+    resources:[{key:'ki',name:'Ki Points',max:3,recovery:'short',note:''}],
+    action:[{name:'Attack',note:''}],
+    bonus:[
+      {name:'Flurry of Blows',note:'Two unarmed strikes',costKey:'ki',costAmount:1},
+      {name:'Patient Defense',note:'Dodge as a bonus action',costKey:'ki',costAmount:1},
+      {name:'Step of the Wind',note:'Disengage or Dash as a bonus action',costKey:'ki',costAmount:1}
+    ], free:[], reaction:[] },
+  paladin: { label:'Paladin',
+    resources:[
+      {key:'divinesense',name:'Divine Sense',max:2,recovery:'long',note:'1 + Charisma modifier — adjust to match your sheet'},
+      {key:'layonhands',name:'Lay on Hands',max:15,recovery:'long',note:'5 × paladin level; pool of HP, spend any amount'},
+      {key:'slot1',name:'Spell Slots (1st)',max:3,recovery:'long',note:''}
+    ],
+    action:[{name:'Attack',note:''},
+      {name:'Divine Sense',note:'Detect celestials, fiends, or undead',costKey:'divinesense',costAmount:1},
+      {name:'Lay on Hands',note:'Heal from the pool',costKey:'layonhands',multiCharge:true},
+      {name:'Cast a Spell (1st level)',note:'',costKey:'slot1',costAmount:1}],
+    bonus:[], free:[], reaction:[] },
+  ranger: { label:'Ranger',
+    resources:[{key:'slot1',name:'Spell Slots (1st)',max:3,recovery:'long',note:''}],
+    action:[{name:'Attack',note:''},
+      {name:'Cast a Spell (1st level)',note:'',costKey:'slot1',costAmount:1}],
+    bonus:[], free:[], reaction:[] },
+  rogue: { label:'Rogue', resources:[],
+    action:[{name:'Attack',note:''}],
+    bonus:[{name:'Cunning Action',note:'Dash, Disengage, or Hide'}],
+    free:[], reaction:[] },
+  sorcerer: { label:'Sorcerer',
+    resources:[
+      {key:'sorcery',name:'Sorcery Points',max:3,recovery:'long',note:''},
+      {key:'slot1',name:'Spell Slots (1st)',max:4,recovery:'long',note:''},
+      {key:'slot2',name:'Spell Slots (2nd)',max:2,recovery:'long',note:''}
+    ],
+    action:[{name:'Attack',note:''},
+      {name:'Cast a Spell (1st level)',note:'',costKey:'slot1',costAmount:1},
+      {name:'Cast a Spell (2nd level)',note:'',costKey:'slot2',costAmount:1}],
+    bonus:[], free:[], reaction:[] },
+  warlock: { label:'Warlock',
+    resources:[{key:'slot2',name:'Pact Magic Slots (2nd)',max:2,recovery:'short',note:'Recovers on a short rest'}],
+    action:[{name:'Attack',note:''},
+      {name:'Cast a Spell (2nd level)',note:'',costKey:'slot2',costAmount:1}],
+    bonus:[], free:[], reaction:[] },
+  wizard: { label:'Wizard',
+    resources:[
+      {key:'arcane',name:'Arcane Recovery',max:1,recovery:'dawn',note:'Once per day, recover spell slots during a short rest'},
+      {key:'slot1',name:'Spell Slots (1st)',max:4,recovery:'long',note:''},
+      {key:'slot2',name:'Spell Slots (2nd)',max:2,recovery:'long',note:''}
+    ],
+    action:[{name:'Attack',note:''},
+      {name:'Cast a Spell (1st level)',note:'',costKey:'slot1',costAmount:1},
+      {name:'Cast a Spell (2nd level)',note:'',costKey:'slot2',costAmount:1}],
+    bonus:[], free:[], reaction:[] }
+};
+
+// Builds a fresh, fully-formed locked template character from CLASS_TEMPLATES. Tagged with a
+// character-level seedKey ('template-<classKey>') so migrateRoster() can recognize "does this
+// roster already have the Wizard template" idempotently, the same way item/resource seedKeys
+// already work for the original default character.
+function buildTemplateCharacter(classKey){
+  const t = CLASS_TEMPLATES[classKey];
+  const resources = t.resources.map(r => ({
+    id: cryptoId(), name: r.name, current: r.max, max: r.max, recovery: r.recovery, note: r.note || ''
+  }));
+  const keyToId = {};
+  t.resources.forEach((r, i) => { keyToId[r.key] = resources[i].id; });
+  function buildItems(list){
+    return (list||[]).map(it => {
+      const item = { id: cryptoId(), name: it.name, note: it.note || '' };
+      if(it.costKey){
+        item.costResourceId = keyToId[it.costKey];
+        if(it.multiCharge){ item.multiCharge = true; item.chargeChoice = 1; }
+        else item.costAmount = it.costAmount || 1;
+      }
+      return item;
+    });
+  }
+  return {
+    id: cryptoId(), type: 'template', seedKey: 'template-' + classKey, name: t.label,
+    resourcesCollapsed: true,
+    buckets: {
+      action:   { max:1, available:1, spent:null, collapsed:false, items: buildItems(t.action) },
+      bonus:    { max:1, available:1, spent:null, collapsed:false, items: buildItems(t.bonus) },
+      free:     { max:1, available:1, spent:null, collapsed:false, items: buildItems(t.free) },
+      reaction: { max:1, available:1, spent:null, collapsed:false, items: buildItems(t.reaction) }
+    },
+    resources
+  };
+}
+
+// A fresh, empty, fully-editable Player Character — used by "+ Blank" in the switcher.
+function buildBlankCharacter(name){
+  return {
+    id: cryptoId(), type: 'pc', name: name || '', resourcesCollapsed: true,
+    buckets: {
+      action:   { max:1, available:1, spent:null, collapsed:false, items: [] },
+      bonus:    { max:1, available:1, spent:null, collapsed:false, items: [] },
+      free:     { max:1, available:1, spent:null, collapsed:false, items: [] },
+      reaction: { max:1, available:1, spent:null, collapsed:false, items: [] }
+    },
+    resources: []
+  };
+}
+
+// Duplicates ANY character (template or PC) into a brand-new, always-editable Player
+// Character. Every id — character, resources, items — is regenerated, and costResourceId
+// links are remapped through idMap so the clone's items point at the CLONE's own resources,
+// never back at the source's. This is the only way to turn a locked template into something
+// you can actually edit.
+function cloneCharacter(source){
+  const cloned = JSON.parse(JSON.stringify(source));
+  const idMap = new Map();
+  cloned.resources = (cloned.resources||[]).map(r => {
+    const newId = cryptoId();
+    idMap.set(r.id, newId);
+    const clone = Object.assign({}, r, { id: newId });
+    delete clone.seedKey;
+    return clone;
+  });
+  Object.keys(cloned.buckets||{}).forEach(bk => {
+    cloned.buckets[bk].items = (cloned.buckets[bk].items||[]).map(it => {
+      const clone = Object.assign({}, it, { id: cryptoId() });
+      delete clone.seedKey;
+      if(clone.costResourceId) clone.costResourceId = idMap.get(clone.costResourceId) || null;
+      return clone;
+    });
+  });
+  delete cloned.seedKey;
+  cloned.id = cryptoId();
+  cloned.type = 'pc';
+  cloned.name = source.name ? source.name + ' (copy)' : '';
+  return cloned;
+}
 
 function migrate(d){
   if(!d || typeof d !== 'object') d = {};
+  if(!d.id) d.id = cryptoId();
+  if(d.type !== 'pc' && d.type !== 'template') d.type = 'pc';
   if(typeof d.name !== 'string') d.name = '';
   if(typeof d.resourcesCollapsed !== 'boolean') d.resourcesCollapsed = true;
   if(!d.buckets || typeof d.buckets !== 'object') d.buckets = {};
@@ -333,10 +560,13 @@ function migrate(d){
       r.seedKey = SEED_RESOURCE_NAME_MAP[r.name];
     }
   });
-  const hasSuperiority = d.resources.some(r => r && r.seedKey === 'superiority-dice');
-  if(!hasSuperiority){
-    d.resources.unshift({ id: SUPERIORITY_ID, seedKey: 'superiority-dice', name: 'Superiority Dice', current: 6, max: 6, recovery: 'long', note: '' });
-  }
+  // NOTE: the original Superiority Dice backfill that used to live here was removed —
+  // it unconditionally injected "Superiority Dice 6/6" into ANY character lacking that
+  // seedKey, which was safe back when there was only ever one character (always the
+  // Battle Master Fighter) but actively wrong now that migrate() runs on every roster
+  // entry, including class templates that should never have it. See
+  // backfillLegacyFighterResources() below — that's the only place this still applies,
+  // and only on the one-time v1-blob-to-roster upgrade path.
   const ringRes = d.resources.find(r => r && r.seedKey === 'ring-of-the-ram');
   if(ringRes){
     const alreadyLinked = Object.values(d.buckets).some(bucket =>
@@ -352,24 +582,174 @@ function migrate(d){
   return d;
 }
 
-function load(){
-  try{
-    const raw = localStorage.getItem(STORAGE_KEY);
-    data = raw ? JSON.parse(raw) : JSON.parse(JSON.stringify(defaultData));
-  } catch(e){
-    data = JSON.parse(JSON.stringify(defaultData));
+// Legacy-only: v1 saves predating the seedKey system might be missing the Superiority Dice
+// resource entirely (the original incident described in the conventions doc). This ONLY ever
+// runs once, on the single character being wrapped out of an old v1 blob during the upgrade to
+// the v2 roster — never on templates, never on blanks, never on any other character — since
+// "everyone needs Superiority Dice" stopped being a safe assumption the moment characters other
+// than the original Battle Master Fighter existed.
+function backfillLegacyFighterResources(d){
+  const hasSuperiority = d.resources.some(r => r && r.seedKey === 'superiority-dice');
+  if(!hasSuperiority){
+    d.resources.unshift({ id: SUPERIORITY_ID, seedKey: 'superiority-dice', name: 'Superiority Dice', current: 6, max: 6, recovery: 'long', note: '' });
   }
-  data = migrate(data);
+  return d;
+}
+
+// Upgrades whatever was in localStorage into the v2 roster shape — defensive and idempotent,
+// same philosophy as migrate() itself, just one level up:
+//  - Already v2 shape (has `.characters`)   -> migrate() each character, keep activeId if valid.
+//  - Old v1 shape (a single character blob, has `.buckets` directly) -> wrap it as the sole
+//    Player Character, exactly preserving it (this is the upgrade path for every existing
+//    saved character from v1).
+//  - Nothing at all (fresh install) -> seed with the original example Fighter build.
+// Either way, every core class template is then backfilled by seedKey if missing, so an
+// upgrading v1 user gets the full template library for free, without disturbing their data.
+function migrateRoster(raw){
+  let characters, activeIdLocal;
+  if(raw && Array.isArray(raw.characters) && raw.characters.length){
+    characters = raw.characters.map(c => migrate(c));
+    activeIdLocal = raw.activeId;
+  } else if(raw && typeof raw === 'object' && raw.buckets){
+    const single = backfillLegacyFighterResources(migrate(raw));
+    characters = [single];
+    activeIdLocal = single.id;
+  } else {
+    const seed = migrate(JSON.parse(JSON.stringify(defaultData)));
+    characters = [seed];
+    activeIdLocal = seed.id;
+  }
+  Object.keys(CLASS_TEMPLATES).forEach(classKey => {
+    const seedKey = 'template-' + classKey;
+    if(!characters.some(c => c.seedKey === seedKey)){
+      characters.push(buildTemplateCharacter(classKey));
+    }
+  });
+  if(!activeIdLocal || !characters.some(c => c.id === activeIdLocal)){
+    activeIdLocal = (characters.find(c => c.type !== 'template') || characters[0]).id;
+  }
+  return { activeId: activeIdLocal, characters };
+}
+
+function load(){
+  let raw = null;
+  try{
+    const rawStr = localStorage.getItem(STORAGE_KEY);
+    raw = rawStr ? JSON.parse(rawStr) : null;
+  } catch(e){ raw = null; }
+  const result = migrateRoster(raw);
+  roster = result.characters;
+  activeId = result.activeId;
+  data = roster.find(c => c.id === activeId);
   save();
   render();
 }
 
 function save(){
   try{
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ activeId, characters: roster }));
   } catch(e){
     console.error('save failed', e);
   }
+}
+
+// Switching characters resets transient edit state, same reasoning as "Next Turn forces edit
+// mode off for that section" — no stale edit-mode UI should ever carry over onto whichever
+// character (locked template or not) is selected next.
+function switchCharacter(id){
+  const c = roster.find(x => x.id === id);
+  if(!c) return;
+  activeId = id;
+  data = c;
+  editFlags = {};
+  switcherOpen = false;
+}
+
+function isLocked(){
+  return !!(data && data.type === 'template');
+}
+function lockAlert(){
+  alert('This is a reference template — duplicate it first to make changes.');
+}
+
+// Reorders a character among same-type siblings only (PCs reorder among PCs, templates among
+// templates) by swapping its actual roster position with that neighbor's — so dragging a PC up
+// or down never jumps it across into the template group or vice versa.
+function moveCharacter(id, dir){
+  const c = roster.find(x => x.id === id);
+  if(!c) return;
+  const sameType = roster.filter(x => x.type === c.type);
+  const posInType = sameType.findIndex(x => x.id === id);
+  const neighborPos = posInType + dir;
+  if(neighborPos < 0 || neighborPos >= sameType.length) return;
+  const neighbor = sameType[neighborPos];
+  const a = roster.findIndex(x => x.id === c.id);
+  const b = roster.findIndex(x => x.id === neighbor.id);
+  [roster[a], roster[b]] = [roster[b], roster[a]];
+}
+
+function charRowsEdit(list, locked){
+  return list.map((c, idx) => {
+    const lastIdx = list.length - 1;
+    const moveControls = `
+      <div class="move-controls">
+        <button class="cs-btn" data-action="char-move-up" data-char="${c.id}" ${idx===0?'disabled':''}>▲</button>
+        <button class="cs-btn" data-action="char-move-down" data-char="${c.id}" ${idx===lastIdx?'disabled':''}>▼</button>
+      </div>`;
+    if(locked){
+      return `
+        <div class="char-row locked">
+          <div class="info">
+            <div class="iname">${escapeHtml(c.name)}</div>
+            <div class="inote">Reference template — locked</div>
+          </div>
+          ${moveControls}
+          <button class="dup-btn" data-action="duplicate-character" data-char="${c.id}">⧉ Duplicate</button>
+        </div>`;
+    }
+    return `
+      <div class="char-row">
+        <div class="info">
+          <input type="text" class="edit-text-input" value="${escapeHtml(c.name)}" placeholder="Name" autocomplete="off" data-char="${c.id}" data-field="name" />
+        </div>
+        ${moveControls}
+        <button class="dup-btn" data-action="duplicate-character" data-char="${c.id}">⧉</button>
+        <button class="del" data-action="delete-character" data-char="${c.id}" ${list.length<=1?'disabled':''}>×</button>
+      </div>`;
+  }).join('');
+}
+
+function renderCharacterSwitcher(){
+  const editMode = !!editFlags.characters;
+  const pcs = roster.filter(c => c.type !== 'template');
+  const templates = roster.filter(c => c.type === 'template');
+
+  const chipsRow = (list) => `<div class="char-chip-row">${list.map(c => `
+      <button class="char-chip ${c.id===activeId?'active':''}" data-action="switch-character" data-char="${c.id}">${escapeHtml(c.name) || 'Unnamed'}</button>`).join('')}</div>`;
+
+  const body = editMode ? `
+      <div class="char-group-label">Player Characters</div>
+      <div class="char-list">${charRowsEdit(pcs, false)}</div>
+      <div class="add-row">
+        <input type="text" placeholder="New character name (optional)" data-add="character-name" />
+        <button data-action="add-character">+ Blank</button>
+      </div>
+      <div class="char-group-label">Examples / Templates</div>
+      <div class="char-list">${charRowsEdit(templates, true)}</div>
+    ` : `
+      <div class="char-group-label">Player Characters</div>
+      ${chipsRow(pcs)}
+      <div class="char-group-label">Examples / Templates</div>
+      ${chipsRow(templates)}
+    `;
+
+  return `
+    <div class="char-switcher">
+      <div class="char-switcher-top">
+        <button class="edit-toggle ${editMode?'active':''}" data-action="toggle-char-edit">${editMode?'Done':'Edit'}</button>
+      </div>
+      ${body}
+    </div>`;
 }
 
 function bucketMeta(key){
@@ -576,7 +956,13 @@ function escapeHtml(s){
 
 function render(){
   try{
-    document.getElementById('charName').value = data.name || '';
+    const toggleBtn = document.getElementById('charSwitchToggle');
+    if(toggleBtn) toggleBtn.textContent = switcherOpen ? '▴' : '▾';
+    document.getElementById('charSwitcher').innerHTML = switcherOpen ? renderCharacterSwitcher() : '';
+    const nameEl = document.getElementById('charName');
+    nameEl.value = data.name || '';
+    nameEl.readOnly = isLocked();
+    nameEl.placeholder = isLocked() ? 'Reference template (locked)' : 'Character name';
     document.getElementById('main').innerHTML =
       renderBucket('action') + renderBucket('bonus') + renderBucket('free') + renderBucket('reaction') + renderResources();
     bindDynamicEvents();
@@ -602,6 +988,7 @@ function render(){
 function bindDynamicEvents(){
   document.querySelectorAll('[data-action="use"]').forEach(el => {
     el.onclick = () => {
+      if(isLocked()){ lockAlert(); return; }
       const row = el.closest('.item');
       const key = row.dataset.bucket, id = row.dataset.item;
       const b = data.buckets[key];
@@ -657,6 +1044,7 @@ function bindDynamicEvents(){
   });
   document.querySelectorAll('[data-action="boost"]').forEach(el => {
     el.onclick = () => {
+      if(isLocked()){ lockAlert(); return; }
       const key = el.dataset.bucket;
       data.buckets[key].max += 1;
       data.buckets[key].available += 1;
@@ -665,6 +1053,7 @@ function bindDynamicEvents(){
   });
   document.querySelectorAll('[data-action="shrink"]').forEach(el => {
     el.onclick = () => {
+      if(isLocked()){ lockAlert(); return; }
       const key = el.dataset.bucket;
       const b = data.buckets[key];
       b.max = Math.max(1, b.max - 1);
@@ -682,6 +1071,7 @@ function bindDynamicEvents(){
   });
   document.querySelectorAll('[data-action="toggle-edit"]').forEach(el => {
     el.onclick = () => {
+      if(isLocked()){ lockAlert(); return; }
       const key = el.dataset.bucket;
       editFlags[key] = !editFlags[key];
       render();
@@ -712,6 +1102,7 @@ function bindDynamicEvents(){
   document.querySelectorAll('[data-action="charge-inc"]').forEach(el => {
     el.onclick = (e) => {
       e.stopPropagation();
+      if(isLocked()){ lockAlert(); return; }
       const key = el.dataset.bucket, id = el.dataset.item;
       const item = data.buckets[key].items.find(i => i.id === id);
       const res = item && item.costResourceId ? data.resources.find(r => r.id === item.costResourceId) : null;
@@ -723,6 +1114,7 @@ function bindDynamicEvents(){
   document.querySelectorAll('[data-action="charge-dec"]').forEach(el => {
     el.onclick = (e) => {
       e.stopPropagation();
+      if(isLocked()){ lockAlert(); return; }
       const key = el.dataset.bucket, id = el.dataset.item;
       const item = data.buckets[key].items.find(i => i.id === id);
       item.chargeChoice = Math.max(1, (item.chargeChoice || 1) - 1);
@@ -732,6 +1124,7 @@ function bindDynamicEvents(){
 
   document.querySelectorAll('[data-action="inc"]').forEach(el => {
     el.onclick = () => {
+      if(isLocked()){ lockAlert(); return; }
       const r = data.resources.find(x => x.id === el.dataset.res);
       if(r.current < r.max) r.current += 1;
       save(); render();
@@ -739,6 +1132,7 @@ function bindDynamicEvents(){
   });
   document.querySelectorAll('[data-action="dec"]').forEach(el => {
     el.onclick = () => {
+      if(isLocked()){ lockAlert(); return; }
       const r = data.resources.find(x => x.id === el.dataset.res);
       if(r.current > 0) r.current -= 1;
       save(); render();
@@ -761,6 +1155,7 @@ function bindDynamicEvents(){
   const resEditBtn = document.querySelector('[data-action="toggle-res-edit"]');
   if(resEditBtn){
     resEditBtn.onclick = () => {
+      if(isLocked()){ lockAlert(); return; }
       editFlags['resources'] = !editFlags['resources'];
       render();
     };
@@ -810,6 +1205,9 @@ function bindDynamicEvents(){
       } else if(el.dataset.res){
         const r = data.resources.find(x => x.id === el.dataset.res);
         if(r) r[field] = el.value;
+      } else if(el.dataset.char){
+        const c = roster.find(x => x.id === el.dataset.char);
+        if(c) c[field] = el.value; // same object as `data` when this is the active character
       }
       save(); // persist every keystroke, but skip render() so the input never loses focus
     };
@@ -817,6 +1215,7 @@ function bindDynamicEvents(){
   });
   document.querySelectorAll('[data-action="recovery"]').forEach(el => {
     el.onchange = () => {
+      if(isLocked()){ lockAlert(); render(); return; } // render() snaps the <select> back to the real value
       const r = data.resources.find(x => x.id === el.dataset.res);
       r.recovery = el.value;
       save();
@@ -836,6 +1235,72 @@ function bindDynamicEvents(){
     };
   }
 
+  document.querySelectorAll('[data-action="switch-character"]').forEach(el => {
+    el.onclick = () => {
+      if(el.dataset.char === activeId) return;
+      switchCharacter(el.dataset.char);
+      save(); render();
+    };
+  });
+  const switchToggleBtn = document.querySelector('[data-action="toggle-char-switcher"]');
+  if(switchToggleBtn){
+    switchToggleBtn.onclick = () => {
+      switcherOpen = !switcherOpen;
+      if(!switcherOpen) editFlags.characters = false; // closing always force-exits edit mode, same as buckets/resources
+      render();
+    };
+  }
+  const charEditBtn = document.querySelector('[data-action="toggle-char-edit"]');
+  if(charEditBtn){
+    charEditBtn.onclick = () => {
+      editFlags.characters = !editFlags.characters;
+      render();
+    };
+  }
+  document.querySelectorAll('[data-action="char-move-up"]').forEach(el => {
+    el.onclick = () => { moveCharacter(el.dataset.char, -1); save(); render(); };
+  });
+  document.querySelectorAll('[data-action="char-move-down"]').forEach(el => {
+    el.onclick = () => { moveCharacter(el.dataset.char, 1); save(); render(); };
+  });
+  document.querySelectorAll('[data-action="duplicate-character"]').forEach(el => {
+    el.onclick = () => {
+      const src = roster.find(c => c.id === el.dataset.char);
+      if(!src) return;
+      const clone = cloneCharacter(src);
+      roster.push(clone);
+      switchCharacter(clone.id);
+      save(); render();
+    };
+  });
+  document.querySelectorAll('[data-action="delete-character"]').forEach(el => {
+    el.onclick = () => {
+      const id = el.dataset.char;
+      const c = roster.find(x => x.id === id);
+      if(!c || c.type === 'template') return; // templates have no delete button anyway — defensive only
+      const pcCount = roster.filter(x => x.type !== 'template').length;
+      if(pcCount <= 1){ alert('You need at least one player character.'); return; }
+      if(!confirm(`Delete "${c.name || 'this character'}"? This can't be undone.`)) return;
+      roster = roster.filter(x => x.id !== id);
+      if(activeId === id){
+        const fallback = roster.find(x => x.type !== 'template') || roster[0];
+        switchCharacter(fallback.id);
+      }
+      save(); render();
+    };
+  });
+  const addCharBtn = document.querySelector('[data-action="add-character"]');
+  if(addCharBtn){
+    addCharBtn.onclick = () => {
+      const nameInput = document.querySelector('[data-add="character-name"]');
+      const name = (nameInput && nameInput.value.trim()) || '';
+      const blank = buildBlankCharacter(name);
+      roster.push(blank);
+      switchCharacter(blank.id);
+      save(); render();
+    };
+  }
+
   const exportBtn = document.querySelector('[data-action="export"]');
   if(exportBtn){
     exportBtn.onclick = () => {
@@ -845,11 +1310,17 @@ function bindDynamicEvents(){
   const importBtn = document.querySelector('[data-action="import"]');
   if(importBtn){
     importBtn.onclick = () => {
+      if(isLocked()){ lockAlert(); return; }
       const box = document.getElementById('backupBox');
       try{
         const parsed = JSON.parse(box.value);
         if(!parsed.buckets || !parsed.resources) throw new Error('shape');
-        data = migrate(parsed);
+        const migrated = migrate(parsed);
+        migrated.id = data.id;     // restoring always replaces the ACTIVE character's data in
+        migrated.type = 'pc';      // place — never creates a new roster slot, never resurrects
+        const idx = roster.findIndex(c => c.id === data.id); // a locked template via paste
+        roster[idx] = migrated;
+        data = migrated;
         save(); render();
       } catch(e){
         alert("That text doesn't look like a valid backup — nothing was changed.");
@@ -859,11 +1330,13 @@ function bindDynamicEvents(){
 }
 
 document.getElementById('charName').addEventListener('input', (e) => {
+  if(isLocked()){ e.target.value = data.name || ''; return; } // readOnly already blocks this in practice
   data.name = e.target.value;
   save();
 });
 
 document.getElementById('nextTurn').onclick = () => {
+  if(isLocked()){ lockAlert(); return; }
   ['action','bonus','free','reaction'].forEach(k => {
     data.buckets[k].available = data.buckets[k].max;
     data.buckets[k].spent = null;
@@ -871,14 +1344,18 @@ document.getElementById('nextTurn').onclick = () => {
     editFlags[k] = false;
   });
   editFlags['resources'] = false;
+  editFlags.characters = false;
+  switcherOpen = false;
   save(); render();
 };
 
 document.getElementById('shortRestBtn').onclick = () => {
+  if(isLocked()){ lockAlert(); return; }
   data.resources.forEach(r => { if(r.recovery === 'short') r.current = r.max; });
   save(); render();
 };
 document.getElementById('longRestBtn').onclick = () => {
+  if(isLocked()){ lockAlert(); return; }
   data.resources.forEach(r => { if(r.recovery === 'short' || r.recovery === 'long') r.current = r.max; });
   ['action','bonus','free','reaction'].forEach(k => {
     data.buckets[k].max = Math.max(1, data.buckets[k].max); // keep base, don't reduce
@@ -886,6 +1363,7 @@ document.getElementById('longRestBtn').onclick = () => {
   save(); render();
 };
 document.getElementById('newDayBtn').onclick = () => {
+  if(isLocked()){ lockAlert(); return; }
   data.resources.forEach(r => { if(r.recovery === 'dawn') r.current = r.max; });
   save(); render();
 };
